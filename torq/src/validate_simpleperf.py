@@ -16,21 +16,22 @@
 
 import os
 import subprocess
-from .utils import path_exists, dir_exists
-from .validation_error import ValidationError
+from .base import ValidationError
 from .handle_input import HandleInput
+from .utils import path_exists, dir_exists, is_bazel
 
 TORQ_TEMP_DIR = "/tmp/.torq"
-TEMP_CACHE_BUILDER_SCRIPT = TORQ_TEMP_DIR + "/binary_cache_builder.py"
 SIMPLEPERF_SCRIPTS_DIR = "/system/extras/simpleperf/scripts"
 BUILDER_SCRIPT = SIMPLEPERF_SCRIPTS_DIR + "/binary_cache_builder.py"
 
+
 def verify_simpleperf_args(args):
   args.scripts_path = TORQ_TEMP_DIR
-  if ("ANDROID_BUILD_TOP" in os.environ
-      and path_exists(os.environ["ANDROID_BUILD_TOP"] + BUILDER_SCRIPT)):
-    args.scripts_path = (os.environ["ANDROID_BUILD_TOP"]
-                         + SIMPLEPERF_SCRIPTS_DIR)
+  if not is_bazel() and ("ANDROID_BUILD_TOP" in os.environ and
+                         path_exists(os.environ["ANDROID_BUILD_TOP"] +
+                                     BUILDER_SCRIPT)):
+    args.scripts_path = (
+        os.environ["ANDROID_BUILD_TOP"] + SIMPLEPERF_SCRIPTS_DIR)
 
   if args.symbols is None or not dir_exists(args.symbols):
     if args.symbols is not None:
@@ -47,15 +48,14 @@ def verify_simpleperf_args(args):
           "(<ANDROID_BUILD_TOP>/out/target/product/<TARGET>).")
     if not dir_exists(os.environ["ANDROID_PRODUCT_OUT"]):
       return None, ValidationError(
-          ("%s is not a valid $ANDROID_PRODUCT_OUT."
-           % (os.environ["ANDROID_PRODUCT_OUT"])),
+          ("%s is not a valid $ANDROID_PRODUCT_OUT." %
+           (os.environ["ANDROID_PRODUCT_OUT"])),
           "Set --symbols to a valid symbols lib path or set "
           "$ANDROID_PRODUCT_OUT to your android product out directory "
           "(<ANDROID_BUILD_TOP>/out/target/product/<TARGET>).")
     args.symbols = os.environ["ANDROID_PRODUCT_OUT"]
 
-  if (args.scripts_path != TORQ_TEMP_DIR or
-      path_exists(TEMP_CACHE_BUILDER_SCRIPT)):
+  if args.scripts_path != TORQ_TEMP_DIR or temp_simpleperf_scripts_exist():
     return args, None
 
   error = download_simpleperf_scripts()
@@ -65,6 +65,7 @@ def verify_simpleperf_args(args):
 
   return args, None
 
+
 def download_simpleperf_scripts():
   fail_suggestion = ("Set $ANDROID_BUILD_TOP to your android root "
                      "path and make sure you have $ANDROID_BUILD_TOP"
@@ -72,15 +73,15 @@ def download_simpleperf_scripts():
                      "downloaded.")
 
   def download_accepted_callback():
-    subprocess.run(("mkdir -p %s && wget -P %s "
-                    "https://android.googlesource.com/platform/system/extras"
-                    "/+archive/refs/heads/main/simpleperf/scripts.tar.gz "
-                    "&& tar -xvzf %s/scripts.tar.gz -C %s"
-                    % (TORQ_TEMP_DIR, TORQ_TEMP_DIR, TORQ_TEMP_DIR,
-                       TORQ_TEMP_DIR)),
-                   shell=True)
+    subprocess.run(
+        ("mkdir -p %s && wget -P %s "
+         "https://android.googlesource.com/platform/system/extras"
+         "/+archive/refs/heads/main/simpleperf/scripts.tar.gz "
+         "&& tar -xvzf %s/scripts.tar.gz -C %s" %
+         (TORQ_TEMP_DIR, TORQ_TEMP_DIR, TORQ_TEMP_DIR, TORQ_TEMP_DIR)),
+        shell=True)
 
-    if not path_exists(TEMP_CACHE_BUILDER_SCRIPT):
+    if not temp_simpleperf_scripts_exist():
       raise Exception("Error while downloading simpleperf scripts. Try again "
                       "or set $ANDROID_BUILD_TOP to your android root path and "
                       "make sure you have $ANDROID_BUILD_TOP/system/extras/"
@@ -92,10 +93,18 @@ def download_simpleperf_scripts():
                            fail_suggestion)
 
   return (HandleInput(("You do not have an Android Root configured "
-                      "with the simpleperf directory. To use "
-                      "simpleperf, torq will download simpleperf "
-                      "scripts to '%s'. Are you ok with this download?"
-                      " [Y/N]: " % TORQ_TEMP_DIR), fail_suggestion,
-                     {"y": download_accepted_callback,
-                      "n": rejected_callback})
-          .handle_input())
+                       "with the simpleperf directory. To use "
+                       "simpleperf, torq will download simpleperf "
+                       "scripts to '%s'. Are you ok with this download?"
+                       " [Y/N]: " % TORQ_TEMP_DIR), fail_suggestion, {
+                           "y": download_accepted_callback,
+                           "n": rejected_callback
+                       }).handle_input())
+
+
+def temp_simpleperf_scripts_exist():
+  return path_exists(
+      TORQ_TEMP_DIR + "/binary_cache_builder.py") and path_exists(
+          TORQ_TEMP_DIR + "/gecko_profile_generator.py") and path_exists(
+              TORQ_TEMP_DIR + "/simpleperf_utils.py") and path_exists(
+                  TORQ_TEMP_DIR + "/simpleperf_report_lib.py")
